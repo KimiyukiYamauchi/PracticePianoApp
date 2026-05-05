@@ -11,9 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
 import com.example.practicepianoapp.ui.theme.PracticePIanoAppTheme
-import com.example.practicepianoapp.R
 
-import android.media.MediaPlayer
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
@@ -34,12 +32,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.pointer.pointerInput
 
-//import android.media.AudioAttributes
-//import android.media.AudioAttributes.CONTENT_TYPE_MUSIC
-//import android.media.AudioAttributes.USAGE_GAME
-//import android.media.SoundPool
-//import androidx.compose.runtime.LaunchedEffect
-//import androidx.compose.runtime.mutableStateListOf
+import android.media.AudioAttributes
+import android.media.AudioAttributes.CONTENT_TYPE_MUSIC
+import android.media.AudioAttributes.USAGE_GAME
+import android.media.SoundPool
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateListOf
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -58,8 +56,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun Main(modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    val isPreview = LocalInspectionMode.current
-    
+
     // 音声リソースのリスト(白鍵盤)
     val whiteRowIds = remember<List<Int>> {
         listOf(
@@ -74,43 +71,50 @@ fun Main(modifier: Modifier = Modifier) {
         )
     }
 
+    val isPreview = LocalInspectionMode.current
+    val soundPool = remember {
+        if (isPreview) null else {
+            SoundPool.Builder()
+                .setMaxStreams(10)
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setContentType(CONTENT_TYPE_MUSIC)
+                        .setUsage(USAGE_GAME)
+                        .build()
+                )
+                .build()
+        }
+    }
 
-    // 白鍵盤用 MediaPlayer の生成処理
-    val whiteKeys = remember(whiteRowIds, isPreview) {
-        if (isPreview) {
-            emptyList()
-        } else {
-            whiteRowIds.map { id ->
-                MediaPlayer.create(context, id)
+    // SoundPoolに読み込んだIDの保存先 (固定サイズで初期化して鍵盤が動かないようにする)
+    val whiteKeys = remember { mutableStateListOf<Int?>().apply { repeat(whiteRowIds.size) { add(null) } } }
+    val blackKeys = remember { mutableStateListOf<Int?>().apply { repeat(blackRowIds.size) { add(null) } } }
+
+    // 音声リソースをSoundPoolに読み込む(非同期ロード処理)
+    LaunchedEffect(isPreview) {
+        if (isPreview || soundPool == null) return@LaunchedEffect
+        whiteRowIds.forEachIndexed { index, id ->
+            whiteKeys[index] = soundPool.load(context, id, 1)
+        }
+        blackRowIds.forEachIndexed { index, id ->
+            if (id != null) {
+                blackKeys[index] = soundPool.load(context, id, 1)
             }
         }
     }
 
-    // 黒鍵盤用 MediaPlayer の生成処理
-    val blackKeys = remember(blackRowIds, isPreview) {
-        if (isPreview) {
-            emptyList()
-        } else {
-            blackRowIds.map { id ->
-               id?.let { MediaPlayer.create(context, it) }
-            }
-        }
-    }
-
-
-
-    DisposableEffect(whiteKeys) {
+    // SoundPoolの解放
+    DisposableEffect(soundPool) {
         onDispose {
-            whiteKeys.forEach { it?.release() }
-            blackKeys.forEach { it?.release() }
+            soundPool?.release()
         }
     }
 
     Box(modifier = modifier.fillMaxSize()) {
         Row(modifier = Modifier.fillMaxHeight()) {
             whiteRowIds.indices.forEach { index ->
-                val mediaPlayer = whiteKeys.getOrNull(index)
-                KeyBox(
+                val soundId = whiteKeys[index]
+                KeyBox( // 鍵盤1つ分
                     modifier = Modifier
                         .padding(1.dp)
                         .weight(1f)
@@ -118,35 +122,39 @@ fun Main(modifier: Modifier = Modifier) {
                     normalColor = Color.White,
                     pressedColor = Color.LightGray,
                     onPlay = {
-                        mediaPlayer?.seekTo(0)
-                        mediaPlayer?.start()
+                        // indexではなく、実際にロードされたsoundIdを使用して再生
+                        if (soundId != null) {
+                            soundPool?.play(soundId, 1f, 1f, 1, 0, 1f)
+                        }
                     }
-                ) // Boxの閉じカッコ
-            } // forEachの閉じカッコ
-        } // 白鍵盤Rowの閉じカッコ
+                )
+            }
+        }
 
         // 黒鍵盤の配置(白鍵盤の上に重ねる)
         Row(modifier = Modifier.fillMaxSize()) {
-            Spacer(modifier = Modifier.weight(0.5f)) // 最初に半分の余白
-            blackKeys.forEach { mediaPlayer ->
-                if (mediaPlayer == null) {
-                    Spacer(modifier = Modifier.weight(1f)) // 黒鍵盤がない場合
+            Spacer(modifier = Modifier.weight(0.5f))
+            blackRowIds.indices.forEach { index ->
+                val soundId = blackKeys[index]
+                if (blackRowIds[index] == null) {
+                    Spacer(modifier = Modifier.weight(1f))
                 } else {
                     KeyBox( // 黒鍵盤1つ分
                         modifier = Modifier
                             .weight(1f)
-                            .fillMaxHeight(0.55f) // 黒鍵盤は白鍵盤より高さを短くする
+                            .fillMaxHeight(0.55f)
                             .padding(15.dp, 1.dp, 15.dp, 0.dp),
                         normalColor = Color.Black,
                         pressedColor = Color.Gray,
                         onPlay = {
-                            mediaPlayer.seekTo(0)
-                            mediaPlayer.start()
+                            if (soundId != null) {
+                                soundPool?.play(soundId, 1f, 1f, 1, 0, 1f)
+                            }
                         }
                     )
                 }
             }
-            Spacer(modifier = Modifier.weight(0.5f)) // 最後の半分の余白
+            Spacer(modifier = Modifier.weight(0.5f))
         }
     } // Boxの閉じカッコ
 } // Mainの閉じカッコ
